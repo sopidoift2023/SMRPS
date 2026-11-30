@@ -631,6 +631,28 @@
                     </div>
                 </div>
             </div>
+            <!-- Resumption Date Card -->
+            <div class="row mt-3">
+                <div class="col-md-6">
+                    <div class="card border-0 shadow-sm" style="border-radius: 16px; margin-bottom: 24px;">
+                        <div class="card-header border-0 bg-white" style="border-radius: 16px 16px 0 0; padding-top: 1.25rem; border-bottom: 1px solid var(--border-color) !important;">
+                            <h5 class="mb-0"><i class="fas fa-calendar-alt"></i> Next Term Resumption Date</h5>
+                        </div>
+                        <div class="card-body">
+                            <p class="text-muted">Set the date next term begins. This will be printed on all student report sheets.</p>
+                            <div class="mb-3">
+                                <label for="resumptionDateInput" class="form-label">Resumption Date</label>
+                                <input type="date" class="form-control" id="resumptionDateInput">
+                                <small class="text-muted">Leave blank to clear the date from report sheets</small>
+                            </div>
+                            <div id="currentResumptionDate" class="mb-3 text-muted small"></div>
+                            <button type="button" class="btn btn-success w-100" onclick="saveResumptionDate()">
+                                <i class="fas fa-save"></i> Save Resumption Date
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 </div>
@@ -763,6 +785,7 @@
         await loadClasses();
         await loadSessions();
         await loadAssignments();
+        await loadResumptionDate();
     });
 
     // ==================== TEACHERS ====================
@@ -1405,6 +1428,40 @@
         }
     };
 
+    // ==================== FILE DOWNLOAD HELPER ====================
+    async function downloadFileWithAlert(url, fallbackFilename, loadingMsg, successMsg) {
+        if (loadingMsg) showAlert('info', loadingMsg);
+        try {
+            const response = await fetch(url);
+            const contentType = response.headers.get('content-type') || '';
+            if (!response.ok || contentType.includes('application/json') || contentType.includes('text/html')) {
+                let errMsg = `Server returned status ${response.status}`;
+                if (contentType.includes('application/json')) {
+                    const errData = await response.json();
+                    errMsg = errData.error || errData.message || errMsg;
+                }
+                showAlert('danger', errMsg);
+                return;
+            }
+            const blob = await response.blob();
+            const disposition = response.headers.get('content-disposition') || '';
+            const match = disposition.match(/filename="?([^"]+)"?/i);
+            const filename = match ? match[1] : fallbackFilename;
+
+            const blobUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(blobUrl);
+            showAlert('success', successMsg);
+        } catch (error) {
+            showAlert('danger', 'Error: ' + error.message);
+        }
+    }
+
     // ==================== PDF DOWNLOAD ====================
     document.getElementById('downloadPdfBtn').addEventListener('click', async () => {
         const classId = document.getElementById('pdfClassSelect').value;
@@ -1416,13 +1473,8 @@
             return;
         }
 
-        try {
-            const downloadUrl = `/portal/admin/${classId}/results-pdf/?session_id=${sessionId}&term=${term}`;
-            window.location.href = downloadUrl;
-            showAlert('success', 'Downloading Broadsheet PDF...');
-        } catch (error) {
-            showAlert('danger', 'Error: ' + error.message);
-        }
+        const downloadUrl = `/portal/admin/${classId}/results-pdf/?session_id=${sessionId}&term=${term}`;
+        await downloadFileWithAlert(downloadUrl, 'Broadsheet.pdf', 'Generating Broadsheet PDF...', 'Broadsheet PDF downloaded successfully!');
     });
 
     // ==================== COMPREHENSIVE PDF DOWNLOAD ====================
@@ -1436,14 +1488,8 @@
             return;
         }
 
-        try {
-            showAlert('info', 'Generating comprehensive result PDFs... This may take a moment.');
-            const downloadUrl = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}`;
-            window.location.href = downloadUrl;
-            setTimeout(() => showAlert('success', 'Downloading Full Results ZIP...'), 1000);
-        } catch (error) {
-            showAlert('danger', 'Error: ' + error.message);
-        }
+        const downloadUrl = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}`;
+        await downloadFileWithAlert(downloadUrl, 'Full_Results.zip', 'Generating comprehensive result PDFs... This may take a moment.', 'Full Results ZIP downloaded successfully!');
     });
 
     // ==================== CUMULATIVE ZIP DOWNLOAD ====================
@@ -1456,14 +1502,8 @@
             return;
         }
 
-        try {
-            showAlert('info', 'Generating class cumulative ZIP... This may take a moment.');
-            const downloadUrl = `/portal/admin/${classId}/cumulative-zip/?session_id=${sessionId}`;
-            window.location.href = downloadUrl;
-            setTimeout(() => showAlert('success', 'Downloading Cumulative Results ZIP...'), 1000);
-        } catch (error) {
-            showAlert('danger', 'Error: ' + error.message);
-        }
+        const downloadUrl = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}`;
+        await downloadFileWithAlert(downloadUrl, 'Cumulative_Results.zip', 'Generating class cumulative ZIP... This may take a moment.', 'Cumulative Results ZIP downloaded successfully!');
     });
 
     // Load students for principal comments when selections change
@@ -1691,4 +1731,45 @@
             reader.readAsDataURL(file);
         }
     });
+
+    // ==================== RESUMPTION DATE ====================
+    async function loadResumptionDate() {
+        try {
+            const resp = await fetch('/portal/api/signature/status/');
+            const data = await resp.json();
+            if (data.success && data.resumption_date) {
+                document.getElementById('resumptionDateInput').value = data.resumption_date;
+                document.getElementById('currentResumptionDate').textContent =
+                    `Current: ${data.resumption_date_display}`;
+            }
+        } catch (e) { console.error('Error loading resumption date:', e); }
+    }
+
+    window.saveResumptionDate = async function () {
+        const dateVal = document.getElementById('resumptionDateInput').value;
+        const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]');
+        try {
+            const resp = await fetch('/portal/api/admin/settings/resumption-date/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': csrfToken ? csrfToken.value : ''
+                },
+                body: JSON.stringify({ resumption_date: dateVal })
+            });
+            const res = await resp.json();
+            if (res.success) {
+                showAlert('success', res.message);
+                document.getElementById('currentResumptionDate').textContent =
+                    res.resumption_date_display ? `Current: ${res.resumption_date_display}` : '';
+                if (res.resumption_date) {
+                    document.getElementById('resumptionDateInput').value = res.resumption_date;
+                }
+            } else {
+                showAlert('danger', res.error || 'Failed to save resumption date');
+            }
+        } catch (e) {
+            showAlert('danger', 'Error: ' + e.message);
+        }
+    };
 </script>{% endblock %}

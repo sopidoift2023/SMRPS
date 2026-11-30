@@ -17,7 +17,15 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.platypus.flowables import HRFlowable
 from datetime import datetime
 from io import BytesIO
+from xml.sax.saxutils import escape as xml_escape
 import os
+
+
+def safe_text(val):
+    """Escape XML special characters for ReportLab Paragraph."""
+    if val is None:
+        return ''
+    return xml_escape(str(val))
 
 
 def get_ordinal_suffix(n):
@@ -181,9 +189,9 @@ def generate_student_result_pdf(
         motto_text = f"MOTTO: {motto_text}"
         
     school_info = [
-        Paragraph(f"<b>{school.name.upper()}</b>", school_name_style),
-        Paragraph(school.address if school.address else "", school_address_style),
-        Paragraph(f"<b>{motto_text.upper()}</b>", motto_style),
+        Paragraph(f"<b>{safe_text(school.name.upper())}</b>", school_name_style),
+        Paragraph(safe_text(school.address) if school.address else "", school_address_style),
+        Paragraph(f"<b>{safe_text(motto_text.upper())}</b>", motto_style),
     ]
     
     # Student photo placeholder
@@ -235,20 +243,20 @@ def generate_student_result_pdf(
         
     info_data = [
         [
-            Paragraph(f"<b>NAME:</b> {student_name}", info_style),
-            Paragraph(f"<b>GENDER:</b> {gender}", info_style),
+            Paragraph(f"<b>NAME:</b> {safe_text(student_name)}", info_style),
+            Paragraph(f"<b>GENDER:</b> {safe_text(gender)}", info_style),
         ],
         [
-            Paragraph(f"<b>CLASS:</b> {school_class.name}", info_style),
-            Paragraph(f"<b>AGE:</b> {age}", info_style),
+            Paragraph(f"<b>CLASS:</b> {safe_text(school_class.name)}", info_style),
+            Paragraph(f"<b>AGE:</b> {safe_text(age)}", info_style),
         ],
         [
-            Paragraph(f"<b>ADMISSION NUMBER:</b> {student_data.get('admission', getattr(student, 'admission_number', 'N/A'))}", info_style),
-            Paragraph(f"<b>ATTENDANCE:</b> {attendance_str}   <b>Class Position:</b> {position_str}", info_style),
+            Paragraph(f"<b>ADMISSION NUMBER:</b> {safe_text(student_data.get('admission', getattr(student, 'admission_number', 'N/A')))}", info_style),
+            Paragraph(f"<b>ATTENDANCE:</b> {safe_text(attendance_str)}   <b>Class Position:</b> {safe_text(position_str)}", info_style),
         ],
         [
-            Paragraph(f"<b>SESSION:</b> {academic_session.name}", info_style),
-            Paragraph(f"<b>CLASS POPULATION:</b> {class_population}", info_style),
+            Paragraph(f"<b>SESSION:</b> {safe_text(academic_session.name)}", info_style),
+            Paragraph(f"<b>CLASS POPULATION:</b> {safe_text(class_population)}", info_style),
         ],
     ]
     
@@ -521,7 +529,22 @@ def generate_student_result_pdf(
     story.append(Spacer(1, 0.15*inch))
     
     # ========== NEXT Term Info ==========
-    next_term_date = term_report.next_term_begins.strftime('%d/%m/%Y') if term_report and term_report.next_term_begins else 'TBD'
+    next_term_raw = None
+    if term_report and term_report.next_term_begins:
+        next_term_raw = term_report.next_term_begins
+    elif class_info and class_info.next_term_begins:
+        next_term_raw = class_info.next_term_begins
+    elif school and getattr(school, 'resumption_date', None):
+        next_term_raw = school.resumption_date
+
+    if next_term_raw:
+        try:
+            next_term_date = next_term_raw.strftime('%d/%m/%Y')
+        except Exception:
+            next_term_date = str(next_term_raw)
+    else:
+        next_term_date = 'TBD'
+
     promotion_status = term_report.promotion_status if term_report else 'PENDING'
     
     next_term_data = [[
@@ -579,13 +602,13 @@ def generate_student_result_pdf(
         str(school_class.form_teacher) if school_class.form_teacher else "Class Teacher"
     )
     
-    story.append(Paragraph(f"<b>CLASS TEACHER'S COMMENT:</b> {teacher_comment}", comment_style))
+    story.append(Paragraph(f"<b>CLASS TEACHER'S COMMENT:</b> {safe_text(teacher_comment)}", comment_style))
     story.append(Paragraph(f"Keep it up.", comment_style) if not teacher_comment else Spacer(1, 0.05*inch))
     story.append(Spacer(1, 0.05*inch))
     
     # Prepare Teacher section (Comment only, no signature)
     teacher_sig_data = [[
-        Paragraph(f"<b>Class Teacher:</b> {teacher_name}", info_style),
+        Paragraph(f"<b>Class Teacher:</b> {safe_text(teacher_name)}", info_style),
         "",
         "",
     ]]
@@ -604,7 +627,7 @@ def generate_student_result_pdf(
     else:
         principal_comment = get_principal_comment(average_score)
     
-    story.append(Paragraph(f"<b>PRINCIPAL'S COMMENT:</b> {principal_comment}", comment_style))
+    story.append(Paragraph(f"<b>PRINCIPAL'S COMMENT:</b> {safe_text(principal_comment)}", comment_style))
     story.append(Spacer(1, 0.05*inch))
     
     # Prepare Principal Signature and Stamp
@@ -704,9 +727,9 @@ def generate_class_broadsheet_pdf(
     story = []
     
     # Header
-    story.append(Paragraph(f"<b>{school.name.upper()}</b>", title_style))
+    story.append(Paragraph(f"<b>{safe_text(school.name.upper())}</b>", title_style))
     story.append(Paragraph(
-        f"RESULT BROADSHEET - {school_class.name} - {term.upper()} TERM, {academic_session.name}",
+        f"RESULT BROADSHEET - {safe_text(school_class.name)} - {safe_text(term.upper())} TERM, {safe_text(academic_session.name)}",
         ParagraphStyle('Subtitle', fontSize=11, alignment=TA_CENTER, spaceAfter=10)
     ))
     story.append(Spacer(1, 0.2*inch))
@@ -858,9 +881,9 @@ def generate_cumulative_result_pdf(
             print(f"Error loading logo for PDF: {e}")
             logo_img = Paragraph("🏫", header_style)
 
-    school_name = Paragraph(f"<b>{school.name.upper()}</b>", header_style)
-    address = Paragraph(school.address or "", sub_header_style)
-    title = Paragraph(f"<b>CUMULATIVE SESSION RESULT - {academic_session.name}</b>", 
+    school_name = Paragraph(f"<b>{safe_text(school.name.upper())}</b>", header_style)
+    address = Paragraph(safe_text(school.address) if school.address else "", sub_header_style)
+    title = Paragraph(f"<b>CUMULATIVE SESSION RESULT - {safe_text(academic_session.name)}</b>", 
                       ParagraphStyle('Title', parent=styles['Heading2'], alignment=TA_CENTER, spaceBefore=6))
     
     # Layout Header Table
@@ -877,10 +900,10 @@ def generate_cumulative_result_pdf(
     # --- Student Info ---
     info_style = ParagraphStyle('Info', parent=styles['Normal'], fontSize=10)
     student_info = [
-        [Paragraph(f"<b>Name:</b> {student.last_name} {student.first_name}", info_style),
-         Paragraph(f"<b>Class:</b> {student.school_class.name}", info_style)],
-        [Paragraph(f"<b>Admission No:</b> {student.admission_number}", info_style),
-         Paragraph(f"<b>Session:</b> {academic_session.name}", info_style)],
+        [Paragraph(f"<b>Name:</b> {safe_text(student.last_name)} {safe_text(student.first_name)}", info_style),
+         Paragraph(f"<b>Class:</b> {safe_text(student.school_class.name)}", info_style)],
+        [Paragraph(f"<b>Admission No:</b> {safe_text(student.admission_number)}", info_style),
+         Paragraph(f"<b>Session:</b> {safe_text(academic_session.name)}", info_style)],
     ]
     info_table = Table(student_info, colWidths=[3.5*inch, 3.5*inch])
     story.append(info_table)
@@ -895,7 +918,7 @@ def generate_cumulative_result_pdf(
     
     for subject, scores in results_data.items():
         row = [
-            Paragraph(subject, ParagraphStyle('Cell', fontSize=9)),
+            Paragraph(safe_text(subject), ParagraphStyle('Cell', fontSize=9)),
             str(scores.get('First', '-')),
             str(scores.get('Second', '-')),
             str(scores.get('Third', '-')),

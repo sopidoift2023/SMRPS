@@ -37,6 +37,7 @@ urlpatterns = [
     # PDF Download
     path("admin/<int:class_id>/results-pdf/", views.download_class_results_pdf, name="download_class_results_pdf"),
     path("admin/<int:class_id>/comprehensive-pdf/", views.download_comprehensive_result_pdf, name="download_comprehensive_result_pdf"),
+    path("admin/<int:class_id>/cumulative-zip/", views.download_class_cumulative_zip, name="admin_download_cumulative_zip"),
     path("teacher/<int:class_id>/broadsheet-pdf/", views.download_form_teacher_broadsheet_pdf, name="download_form_teacher_broadsheet_pdf"),
     
     # Principal Comments (School Admin)
@@ -94,8 +95,9 @@ urlpatterns = [
     path("ai-assistant/download/<int:content_id>/", views.ai_assistant_download, name="ai_assistant_download"),
     path("ai-assistant/publish-exam/", views.ai_assistant_publish_exam, name="ai_assistant_publish_exam"),
     
-    # Signature Upload
+    # Signature & Settings
     path("api/signature/teacher/upload/", views.upload_teacher_signature, name="upload_teacher_signature"),
     path("api/signature/school/upload/", views.upload_school_signature, name="upload_school_signature"),
     path("api/signature/status/", views.get_signature_status, name="get_signature_status"),
+    path("api/admin/settings/resumption-date/", views.save_school_resumption_date, name="save_school_resumption_date"),
 ]

@@ -142,11 +142,33 @@
             /* Asymmetric look */
             text-align: left;
             padding: 2rem 10%;
-            background: linear-gradient(90deg, #1e1b4b 30%, rgba(15, 23, 42, 0.4) 100%),
-            url("{% static 'background.jpg' %}");
-            background-size: cover;
-            background-position: center;
             position: relative;
+            overflow: hidden;
+            background-color: var(--primary-blue);
+        }
+
+        .hero-bg-video {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            min-width: 100%;
+            min-height: 100%;
+            width: auto;
+            height: auto;
+            transform: translate(-50%, -50%);
+            object-fit: cover;
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        .hero-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, rgba(30, 27, 75, 0.88) 25%, rgba(15, 23, 42, 0.60) 100%);
+            z-index: 2;
         }
 
         nav {
@@ -200,6 +222,8 @@
         }
 
         .hero-content {
+            position: relative;
+            z-index: 3;
             max-width: 650px;
             animation: slideInLeft 1.2s cubic-bezier(0.2, 0.8, 0.2, 1);
         }
@@ -376,7 +400,7 @@
     <div id="splash-screen">
         <div class="splash-logo-container">
             <img src="{% static 'logo1.png' %}" alt="Logo" class="splash-logo">
-            <div class="splash-slogan">simply the way</div>
+            <div class="splash-slogan">simply the smart way to run your school</div>
         </div>
         <h1 class="splash-name">HaDerech Software Solution</h1>
         <div class="loading-bar">
@@ -394,12 +418,16 @@
         </nav>
 
         <section class="hero">
+            <video autoplay muted loop playsinline id="hero-video" class="hero-bg-video" poster="{% static 'background.jpg' %}">
+                <source src="{% static 'background.mp4' %}" type="video/mp4">
+                <source src="{% static 'portal/background.mp4' %}" type="video/mp4">
+            </video>
+            <div class="hero-overlay"></div>
             <div class="hero-content">
                 <span class="hero-tag">Intelligent Management</span>
                 <h1 class="hero-title">Elevate Your Institution</h1>
                 <p class="hero-subtitle">
-                    The next generation of school management. Automate your administrative workflow,
-                    process results with zero error margin, and leverage AI-driven student insights.
+                    Simply the smart way to run your school
                 </p>
                 <a href="{% url 'login' %}" class="cta-btn">Experience The Innovation <i
                         class="fas fa-arrow-right"></i></a>

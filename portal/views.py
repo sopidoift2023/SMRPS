@@ -32,43 +32,60 @@ from ai_assistant.services import generate_cbt_questions
 from config.rate_limiter import rate_limit, adaptive_rate_limit
 
 
+@login_required
 def download_class_cumulative_zip(request, class_id):
     """Download ZIP of all students' cumulative session results for a class (form teacher or admin)."""
     user = request.user
-    # Allow form teacher or admin
     is_admin = user.role == User.Role.SCHOOL_ADMIN
     is_form_teacher = False
+
     if user.role == User.Role.TEACHER:
         try:
             teacher_profile = TeacherProfile.objects.get(user=user)
             school_class = SchoolClass.objects.get(id=class_id, school=teacher_profile.school)
             is_form_teacher = (school_class.form_teacher == teacher_profile)
         except (TeacherProfile.DoesNotExist, SchoolClass.DoesNotExist):
-            return JsonResponse({'error': 'Unauthorized'}, status=403)
+            return JsonResponse({'error': 'Class or teacher profile not found'}, status=404)
+        if not is_form_teacher:
+            return JsonResponse({'error': 'Unauthorized - Form Teacher or Admin only'}, status=403)
     elif is_admin:
-        school_class = SchoolClass.objects.get(id=class_id, school=user.school)
+        try:
+            school_class = SchoolClass.objects.get(id=class_id, school=user.school)
+        except SchoolClass.DoesNotExist:
+            return JsonResponse({'error': 'Class not found'}, status=404)
     else:
         return JsonResponse({'error': 'Unauthorized'}, status=403)
+
     session_id = request.GET.get('session_id')
     if not session_id:
         return JsonResponse({'error': 'Missing session_id'}, status=400)
-    session = AcademicSession.objects.get(id=session_id, school=school_class.school)
-    from .result_pdf_generator import generate_cumulative_result_pdf
-    from academics.services import get_cumulative_result_data
-    students = school_class.students.filter(is_active=True).order_by('last_name', 'first_name')
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-        for student in students:
-            results_data, cumulative_stats = get_cumulative_result_data(student, session)
-            pdf_buffer = generate_cumulative_result_pdf(school_class.school, student, session, results_data, cumulative_stats)
-            student_name = f"{student.last_name}_{student.first_name}".replace(' ', '_')
-            filename = f"{student_name}_{session.name}_Cumulative.pdf"
-            zip_file.writestr(filename, pdf_buffer.getvalue())
-    zip_buffer.seek(0)
-    zip_filename = f"{school_class.name}_{session.name}_CumulativeResults.zip"
-    response = FileResponse(zip_buffer, content_type='application/zip')
-    response['Content-Disposition'] = f'attachment; filename="{zip_filename}"'
-    return response
+
+    try:
+        session = AcademicSession.objects.get(id=session_id, school=school_class.school)
+    except AcademicSession.DoesNotExist:
+        return JsonResponse({'error': 'Academic session not found'}, status=404)
+
+    try:
+        from .result_pdf_generator import generate_cumulative_result_pdf
+        from academics.services import get_cumulative_result_data
+        students = school_class.students.filter(is_active=True).order_by('last_name', 'first_name')
+        safe_session = session.name.replace('/', '-')
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
+            for student in students:
+                results_data, cumulative_stats = get_cumulative_result_data(student, session)
+                pdf_buffer = generate_cumulative_result_pdf(school_class.school, student, session, results_data, cumulative_stats)
+                student_name = f"{student.last_name}_{student.first_name}".replace(' ', '_')
+                filename = f"{student_name}_{safe_session}_Cumulative.pdf"
+                zip_file.writestr(filename, pdf_buffer.getvalue())
+        zip_buffer.seek(0)
+        zip_filename = f"{school_class.name}_{safe_session}_CumulativeResults.zip"
+        response = FileResponse(zip_buffer, as_attachment=True, filename=zip_filename, content_type='application/zip')
+        return response
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return JsonResponse({'error': f'Error generating cumulative ZIP: {str(e)}'}, status=400)
 @login_required
 @adaptive_rate_limit(base_max_requests=10, window_seconds=3600)
 def download_cumulative_result(request):
@@ -652,17 +669,24 @@ def get_term_results(request):
     term = request.GET.get('term')
     
     user = request.user
-    try:
-        teacher_profile = TeacherProfile.objects.get(user=user)
-    except TeacherProfile.DoesNotExist:
-        return JsonResponse({'error': 'Teacher profile not found'}, status=404)
+    if user.role not in [User.Role.TEACHER, User.Role.SCHOOL_ADMIN]:
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
+
+    if user.role == User.Role.TEACHER:
+        try:
+            teacher_profile = TeacherProfile.objects.get(user=user)
+            school = teacher_profile.school
+        except TeacherProfile.DoesNotExist:
+            return JsonResponse({'error': 'Teacher profile not found'}, status=404)
+    else:
+        school = user.school
     
     if not all([class_id, session_id, term]):
         return JsonResponse({'error': 'Missing parameters'}, status=400)
     
-    # Verify teacher has access
+    # Verify access
     try:
-        school_class = SchoolClass.objects.get(id=class_id, school=teacher_profile.school)
+        school_class = SchoolClass.objects.get(id=class_id, school=school)
     except SchoolClass.DoesNotExist:
         return JsonResponse({'error': 'Access denied'}, status=403)
     
@@ -1000,6 +1024,7 @@ def teacher_add_student(request, class_id):
                     school=school,
                     school_class=school_class,
                     first_name=form.cleaned_data['first_name'],
+                    middle_name=form.cleaned_data.get('middle_name'),
                     last_name=form.cleaned_data['last_name'],
                     admission_number=form.cleaned_data['admission_number'],
                     gender=form.cleaned_data.get('gender', 'M'),
@@ -1227,7 +1252,7 @@ def teacher_save_subject_scores(request, class_id):
 
 @login_required
 @require_GET
-@adaptive_rate_limit(base_max_requests=5, window_seconds=3600, premium_multiplier=3.0)
+@adaptive_rate_limit(base_max_requests=60, window_seconds=3600, premium_multiplier=3.0)
 def teacher_generate_results(request, class_id):
     """
     AJAX endpoint to get term results summary showing student averages and positions
@@ -1252,7 +1277,7 @@ def teacher_generate_results(request, class_id):
         return JsonResponse({'error': 'Missing parameters'}, status=400)
     
     try:
-        session = AcademicSession.objects.get(id=session_id, school=teacher_profile.school)
+        session = AcademicSession.objects.get(id=session_id, school=user.school)
     except AcademicSession.DoesNotExist:
         return JsonResponse({'error': 'Session not found'}, status=404)
     
@@ -1288,13 +1313,17 @@ def teacher_trigger_compute_results(request, class_id):
     
     user = request.user
     
-    if user.role != User.Role.TEACHER:
+    if user.role not in [User.Role.TEACHER, User.Role.SCHOOL_ADMIN]:
         return JsonResponse({'error': 'Unauthorized'}, status=403)
     
-    try:
-        teacher_profile = TeacherProfile.objects.get(user=user)
-    except TeacherProfile.DoesNotExist:
-        return JsonResponse({'error': 'Teacher profile not found'}, status=404)
+    if user.role == User.Role.TEACHER:
+        try:
+            teacher_profile = TeacherProfile.objects.get(user=user)
+            school = teacher_profile.school
+        except TeacherProfile.DoesNotExist:
+            return JsonResponse({'error': 'Teacher profile not found'}, status=404)
+    else:
+        school = user.school
     
     session_id = data.get('session_id')
     term = data.get('term')
@@ -1303,8 +1332,8 @@ def teacher_trigger_compute_results(request, class_id):
         return JsonResponse({'error': 'Missing parameters'}, status=400)
     
     try:
-        school_class = SchoolClass.objects.get(id=class_id, school=teacher_profile.school)
-        session = AcademicSession.objects.get(id=session_id, school=teacher_profile.school)
+        school_class = SchoolClass.objects.get(id=class_id, school=school)
+        session = AcademicSession.objects.get(id=session_id, school=school)
     except (SchoolClass.DoesNotExist, AcademicSession.DoesNotExist):
         return JsonResponse({'error': 'Class or session not found'}, status=404)
     
@@ -1358,7 +1387,7 @@ def teacher_trigger_compute_results(request, class_id):
 
 @login_required
 @require_POST
-@adaptive_rate_limit(base_max_requests=5, window_seconds=3600, premium_multiplier=3.0)
+@adaptive_rate_limit(base_max_requests=60, window_seconds=3600, premium_multiplier=3.0)
 def form_teacher_generate_final_results(request, class_id):
     """
     AJAX endpoint for form teacher to generate combined final results
@@ -1544,7 +1573,7 @@ def download_class_results_pdf(request, class_id):
         return JsonResponse({'error': 'Missing session_id or term parameter'}, status=400)
     
     try:
-        session = AcademicSession.objects.get(id=session_id, school=user.school)
+        session = AcademicSession.objects.get(id=session_id, school=school_class.school)
     except AcademicSession.DoesNotExist:
         return JsonResponse({'error': 'Academic session not found'}, status=404)
     
@@ -1646,28 +1675,32 @@ def download_class_results_pdf(request, class_id):
 @login_required
 def download_form_teacher_broadsheet_pdf(request, class_id):
     """
-    Download class results broadsheet as PDF (Form Teacher only)
+    Download class results broadsheet as PDF (Form Teacher or School Admin)
     Combined view of all students in the class
     """
     user = request.user
     
-    # Check if user is a teacher
-    if user.role != User.Role.TEACHER:
-        return JsonResponse({'error': 'Unauthorized - Teachers only'}, status=403)
+    if user.role not in [User.Role.TEACHER, User.Role.SCHOOL_ADMIN]:
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
     
-    try:
-        teacher_profile = TeacherProfile.objects.get(user=user)
-    except TeacherProfile.DoesNotExist:
-        return JsonResponse({'error': 'Teacher profile not found'}, status=404)
-    
-    try:
-        school_class = SchoolClass.objects.get(id=class_id, school=teacher_profile.school)
-    except SchoolClass.DoesNotExist:
-        return JsonResponse({'error': 'Class not found'}, status=404)
-    
-    # Check if user is the form teacher of this class
-    if school_class.form_teacher != teacher_profile:
-        return JsonResponse({'error': 'Unauthorized - You must be the form teacher of this class'}, status=403)
+    if user.role == User.Role.TEACHER:
+        try:
+            teacher_profile = TeacherProfile.objects.get(user=user)
+        except TeacherProfile.DoesNotExist:
+            return JsonResponse({'error': 'Teacher profile not found'}, status=404)
+        try:
+            school_class = SchoolClass.objects.get(id=class_id, school=teacher_profile.school)
+        except SchoolClass.DoesNotExist:
+            return JsonResponse({'error': 'Class not found'}, status=404)
+        if school_class.form_teacher != teacher_profile:
+            return JsonResponse({'error': 'Unauthorized - You must be the form teacher of this class'}, status=403)
+        school = teacher_profile.school
+    else:
+        try:
+            school_class = SchoolClass.objects.get(id=class_id, school=user.school)
+        except SchoolClass.DoesNotExist:
+            return JsonResponse({'error': 'Class not found'}, status=404)
+        school = user.school
     
     session_id = request.GET.get('session_id')
     term = request.GET.get('term')
@@ -1676,7 +1709,7 @@ def download_form_teacher_broadsheet_pdf(request, class_id):
         return JsonResponse({'error': 'Missing session_id or term parameter'}, status=400)
     
     try:
-        session = AcademicSession.objects.get(id=session_id, school=teacher_profile.school)
+        session = AcademicSession.objects.get(id=session_id, school=school)
     except AcademicSession.DoesNotExist:
         return JsonResponse({'error': 'Academic session not found'}, status=404)
     
@@ -3050,7 +3083,7 @@ def download_comprehensive_result_pdf(request, class_id):
         return JsonResponse({'error': 'Missing session_id or term parameter'}, status=400)
     
     try:
-        session = AcademicSession.objects.get(id=session_id, school=user.school)
+        session = AcademicSession.objects.get(id=session_id, school=school_class.school)
     except AcademicSession.DoesNotExist:
         return JsonResponse({'error': 'Academic session not found'}, status=404)
     
@@ -3221,7 +3254,7 @@ def download_comprehensive_result_pdf(request, class_id):
         
         # Create response
         response = FileResponse(zip_buffer, content_type='application/zip')
-        zip_filename = f"{user.school.name.replace(' ', '_')}_{school_class.name}_{term}Term_Results_{session.name.replace('/', '-')}.zip"
+        zip_filename = f"{school_class.school.name.replace(' ', '_')}_{school_class.name}_{term}Term_Results_{session.name.replace('/', '-')}.zip"
         response['Content-Disposition'] = f'attachment; filename="{zip_filename}"'
         
         return response
@@ -3417,7 +3450,9 @@ def get_signature_status(request):
                 'has_principal_signature': bool(school.principal_signature),
                 'has_stamp': bool(school.stamp),
                 'principal_signature_url': school.principal_signature.url if school.principal_signature else None,
-                'stamp_url': school.stamp.url if school.stamp else None
+                'stamp_url': school.stamp.url if school.stamp else None,
+                'resumption_date': school.resumption_date.strftime('%Y-%m-%d') if getattr(school, 'resumption_date', None) else '',
+                'resumption_date_display': school.resumption_date.strftime('%d/%m/%Y') if getattr(school, 'resumption_date', None) else ''
             })
         return JsonResponse({'success': False})
     
@@ -3450,3 +3485,50 @@ def list_assignments(request):
         })
         
     return JsonResponse({'success': True, 'assignments': data})
+
+
+@login_required
+@require_POST
+def save_school_resumption_date(request):
+    """Save next term resumption date for the school (School Admin only)"""
+    user = request.user
+    if user.role != User.Role.SCHOOL_ADMIN:
+        return JsonResponse({'error': 'Unauthorized - School Admin only'}, status=403)
+    
+    school = user.school
+    if not school:
+        return JsonResponse({'error': 'School not found'}, status=404)
+        
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({'error': 'Invalid JSON'}, status=400)
+        
+    resumption_date_str = data.get('resumption_date')
+    if resumption_date_str:
+        from datetime import datetime
+        try:
+            res_date = datetime.strptime(resumption_date_str, '%Y-%m-%d').date()
+            school.resumption_date = res_date
+        except ValueError:
+            return JsonResponse({'error': 'Invalid date format. Expected YYYY-MM-DD.'}, status=400)
+    else:
+        school.resumption_date = None
+        
+    school.save(update_fields=['resumption_date'])
+    
+    # Also synchronize ClassTermInfo for all classes in this school
+    try:
+        from academics.models import ClassTermInfo
+        ClassTermInfo.objects.filter(
+            school_class__school=school
+        ).update(next_term_begins=school.resumption_date)
+    except Exception as e:
+        print(f"Note: Could not bulk update ClassTermInfo: {e}")
+        
+    return JsonResponse({
+        'success': True,
+        'message': 'Resumption date saved successfully! It will now be printed on all student report sheets.',
+        'resumption_date': school.resumption_date.strftime('%Y-%m-%d') if school.resumption_date else '',
+        'resumption_date_display': school.resumption_date.strftime('%d/%m/%Y') if school.resumption_date else 'Not set'
+    })

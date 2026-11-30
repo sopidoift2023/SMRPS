@@ -34,6 +34,7 @@ class School(models.Model):
     logo = models.ImageField(upload_to="school_logos/", blank=True, null=True)
     principal_signature = models.ImageField(upload_to="school_signatures/", blank=True, null=True, help_text="Principal's signature")
     stamp = models.ImageField(upload_to="school_stamps/", blank=True, null=True, help_text="School Official Stamp")
+    resumption_date = models.DateField(null=True, blank=True, help_text="Next term resumption date for report cards")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

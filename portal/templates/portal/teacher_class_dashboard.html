@@ -376,6 +376,38 @@
 <script id="classId" type="application/json">{{ school_class.id }}</script>
 <script id="isFormTeacher" type="application/json">{{ is_form_teacher|yesno:"true,false" }}</script>
 <script>
+    async function downloadFileWithAlert(url, fallbackFilename, successMsg) {
+        try {
+            const response = await fetch(url);
+            const contentType = response.headers.get('content-type') || '';
+            if (!response.ok || contentType.includes('application/json') || contentType.includes('text/html')) {
+                let errMsg = `Server returned status ${response.status}`;
+                if (contentType.includes('application/json')) {
+                    const errData = await response.json();
+                    errMsg = errData.error || errData.message || errMsg;
+                }
+                showAlert('danger', errMsg);
+                return;
+            }
+            const blob = await response.blob();
+            const disposition = response.headers.get('content-disposition') || '';
+            const match = disposition.match(/filename="?([^"]+)"?/i);
+            const filename = match ? match[1] : fallbackFilename;
+
+            const blobUrl = window.URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = filename;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            window.URL.revokeObjectURL(blobUrl);
+            showAlert('success', successMsg);
+        } catch (error) {
+            showAlert('danger', 'Error downloading file: ' + error.message);
+        }
+    }
+
     // Download Cumulative ZIP (Form Teacher/Admin)
     document.getElementById('downloadCumulativeZipBtn').addEventListener('click', async () => {
         const sessionId = document.getElementById('resultSessionSelect').value;
@@ -383,18 +415,8 @@
             showAlert('warning', 'Please select session first');
             return;
         }
-        try {
-            const url = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}`;
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = true;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            showAlert('success', 'Cumulative ZIP downloading...');
-        } catch (error) {
-            showAlert('danger', 'Error downloading ZIP: ' + error.message);
-        }
+        const url = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}`;
+        await downloadFileWithAlert(url, 'Cumulative_Results.zip', 'Cumulative ZIP downloaded!');
     });
 
     // Download Full Results ZIP (Form Teacher/Admin)
@@ -405,18 +427,8 @@
             showAlert('warning', 'Please select session and term first');
             return;
         }
-        try {
-            const url = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}`;
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = true;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            showAlert('success', 'Full Results ZIP downloading...');
-        } catch (error) {
-            showAlert('danger', 'Error downloading ZIP: ' + error.message);
-        }
+        const url = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}`;
+        await downloadFileWithAlert(url, 'Full_Results.zip', 'Full Results ZIP downloaded!');
     });
     const classId = JSON.parse(document.getElementById('classId').textContent);
     const isFormTeacher = JSON.parse(document.getElementById('isFormTeacher').textContent);
@@ -681,7 +693,7 @@
         }
     });
 
-    // Download Broadsheet PDF (Form Teacher Only)
+    // Download Broadsheet PDF (Form Teacher or Admin)
     document.getElementById('downloadBroadsheetBtn').addEventListener('click', async () => {
         const sessionId = document.getElementById('resultSessionSelect').value;
         const term = document.getElementById('resultTermSelect').value;
@@ -691,22 +703,8 @@
             return;
         }
 
-        try {
-            // Construct download URL
-            const url = `/portal/teacher/${classId}/broadsheet-pdf/?session_id=${sessionId}&term=${term}`;
-
-            // Open in new tab or trigger download
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = true;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-
-            showAlert('success', 'Broadsheet PDF downloading...');
-        } catch (error) {
-            showAlert('danger', 'Error downloading PDF: ' + error.message);
-        }
+        const url = `/portal/teacher/${classId}/broadsheet-pdf/?session_id=${sessionId}&term=${term}`;
+        await downloadFileWithAlert(url, 'Broadsheet.pdf', 'Broadsheet PDF downloaded!');
     });
 
     // Populate Final Combined Results (Form Teacher)
