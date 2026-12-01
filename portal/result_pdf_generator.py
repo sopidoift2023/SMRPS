@@ -1052,7 +1052,7 @@ def generate_cumulative_result_pdf(
     elif avg >= 40: comment = "Pass. You are just meeting the requirements. I strongly advise you to dedicate more time to your books."
     else: comment = "Poor performance. This result is below standard. You must study much harder and seek help where necessary."
     
-    story.append(Paragraph(f"<b>PRINCIPAL'S COMMENT:</b> {comment}", ParagraphStyle('Comment', fontSize=10)))
+    story.append(Paragraph(f"<b>PRINCIPAL'S COMMENT:</b> {safe_text(comment)}", ParagraphStyle('Comment', fontSize=10)))
     story.append(Spacer(1, 0.3*inch))
     
     # Signatures

@@ -1790,7 +1790,7 @@ def download_form_teacher_broadsheet_pdf(request, class_id):
         
         # Generate class broadsheet PDF
         pdf_buffer = generate_class_broadsheet_pdf(
-            school=teacher_profile.school,
+            school=school,
             school_class=school_class,
             academic_session=session,
             term=term,
@@ -1800,7 +1800,7 @@ def download_form_teacher_broadsheet_pdf(request, class_id):
         
         # Create response
         response = FileResponse(pdf_buffer, content_type='application/pdf')
-        filename = f"{teacher_profile.school.name.replace(' ', '_')}_{school_class.name}_Broadsheet_{term}Term_{session.name.replace('/', '-')}.pdf"
+        filename = f"{school.name.replace(' ', '_')}_{school_class.name}_Broadsheet_{term}Term_{session.name.replace('/', '-')}.pdf"
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         
         return response
