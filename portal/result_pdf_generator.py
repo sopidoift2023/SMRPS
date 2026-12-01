@@ -734,58 +734,96 @@ def generate_class_broadsheet_pdf(
     ))
     story.append(Spacer(1, 0.2*inch))
     
-    # Build table
-    header_row = ['S/N', 'STUDENT NAME', 'ADM. NO.']
+    # Build table with wrapped Paragraph headers/cells so long names never overflow
+    header_cell_style = ParagraphStyle(
+        'BroadsheetHeader',
+        fontName='Helvetica-Bold',
+        fontSize=6.5,
+        leading=8,
+        textColor=colors.whitesmoke,
+        alignment=TA_CENTER,
+    )
+    name_cell_style = ParagraphStyle(
+        'BroadsheetNameCell',
+        fontName='Helvetica',
+        fontSize=7,
+        leading=8.5,
+        alignment=TA_LEFT,
+    )
+    center_cell_style = ParagraphStyle(
+        'BroadsheetCenterCell',
+        fontName='Helvetica',
+        fontSize=7,
+        leading=8.5,
+        alignment=TA_CENTER,
+    )
+
+    header_row = [
+        Paragraph('S/N', header_cell_style),
+        Paragraph('STUDENT NAME', header_cell_style),
+        Paragraph('ADM. NO.', header_cell_style),
+    ]
     for subject in subjects:
-        header_row.append(subject.name[:8])  # Truncate long names
-    header_row.extend(['TOTAL', 'AVG', 'POS'])
-    
+        header_row.append(Paragraph(safe_text(subject.name), header_cell_style))
+    header_row.extend([
+        Paragraph('TOTAL', header_cell_style),
+        Paragraph('AVG', header_cell_style),
+        Paragraph('POS', header_cell_style),
+    ])
+
     table_data = [header_row]
-    
+
     # Sort students by position
     sorted_students = sorted(students_data, key=lambda x: x.get('position', 999))
-    
-    for idx, student in enumerate(sorted_students, 1):
 
+    for idx, student in enumerate(sorted_students, 1):
         row = [
             str(idx),
-            student.get('student', 'N/A')[:25],  # Truncate long names
-            student.get('admission', 'N/A'),
+            Paragraph(safe_text(student.get('student', 'N/A')), name_cell_style),
+            Paragraph(safe_text(student.get('admission', 'N/A')), center_cell_style),
         ]
-        
+
         student_total = 0
         for subject in subjects:
             subject_scores = student.get('subjects', {}).get(subject.name, {})
             total = subject_scores.get('total', 0)
             row.append(str(total))
             student_total += total
-        
+
         row.extend([
             str(student.get('total', student_total)),
             f"{student.get('average', 0):.1f}",
             format_position(student.get('position'))
         ])
         table_data.append(row)
-    
-    # Create table with dynamic column widths
-    col_widths = [0.3*inch, 1.5*inch, 0.8*inch]
-    col_widths.extend([0.45*inch] * len(subjects))
-    col_widths.extend([0.5*inch, 0.5*inch, 0.4*inch])
-    
-    table = Table(table_data, colWidths=col_widths)
-    
+
+    # Dynamic column widths sized to landscape A3 printable width (~15.94 in)
+    fixed_width = 0.35*inch + 1.8*inch + 0.95*inch + 0.55*inch + 0.5*inch + 0.45*inch
+    available_subject_width = max(4.0*inch, (15.9*inch - fixed_width))
+    num_subjects = max(1, len(subjects))
+    subject_col_width = min(0.9*inch, max(0.52*inch, available_subject_width / num_subjects))
+
+    col_widths = [0.35*inch, 1.8*inch, 0.95*inch]
+    col_widths.extend([subject_col_width] * len(subjects))
+    col_widths.extend([0.55*inch, 0.5*inch, 0.45*inch])
+
+    table = Table(table_data, colWidths=col_widths, repeatRows=1)
+
     table.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#000080')),
         ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
         ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, 0), 7),
+        ('FONTSIZE', (0, 0), (-1, 0), 6.5),
         ('FONTSIZE', (0, 1), (-1, -1), 7),
         ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
         ('ALIGN', (1, 1), (1, -1), 'LEFT'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('GRID', (0, 0), (-1, -1), 0.5, colors.grey),
         ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f5f5f5')]),
-        ('TOPPADDING', (0, 0), (-1, -1), 2),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 3),
     ]))
     
     story.append(table)
