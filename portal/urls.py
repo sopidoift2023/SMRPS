@@ -39,6 +39,8 @@ urlpatterns = [
     path("admin/<int:class_id>/comprehensive-pdf/", views.download_comprehensive_result_pdf, name="download_comprehensive_result_pdf"),
     path("admin/<int:class_id>/cumulative-zip/", views.download_class_cumulative_zip, name="admin_download_cumulative_zip"),
     path("teacher/<int:class_id>/broadsheet-pdf/", views.download_form_teacher_broadsheet_pdf, name="download_form_teacher_broadsheet_pdf"),
+    path("api/pdf-job/<str:job_id>/status/", views.pdf_job_status, name="pdf_job_status"),
+    path("api/pdf-job/<str:job_id>/download/", views.pdf_job_download, name="pdf_job_download"),
     
     # Principal Comments (School Admin)
     path("admin/<int:class_id>/principal-comments/", views.save_principal_comments, name="save_principal_comments"),

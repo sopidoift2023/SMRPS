@@ -378,7 +378,27 @@
 <script>
     async function downloadFileWithAlert(url, fallbackFilename, successMsg) {
         try {
-            const response = await fetch(url);
+            let response = await fetch(url);
+            if (response.status === 202) {
+                const job = await response.json();
+                showAlert('info', 'Generating PDFs in background...');
+                while (true) {
+                    await new Promise(r => setTimeout(r, 1200));
+                    const statusRes = await fetch(job.status_url);
+                    const statusData = await statusRes.json();
+                    if (statusData.status === 'ready') {
+                        response = await fetch(statusData.download_url);
+                        break;
+                    }
+                    if (statusData.status === 'error') {
+                        showAlert('danger', statusData.error || 'Error generating PDFs');
+                        return;
+                    }
+                    if (statusData.total > 0) {
+                        showAlert('info', `Generating PDFs (${statusData.progress}/${statusData.total})...`);
+                    }
+                }
+            }
             const contentType = response.headers.get('content-type') || '';
             if (!response.ok || contentType.includes('application/json') || contentType.includes('text/html')) {
                 let errMsg = `Server returned status ${response.status}`;
@@ -415,7 +435,7 @@
             showAlert('warning', 'Please select session first');
             return;
         }
-        const url = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}`;
+        const url = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}&async=1`;
         await downloadFileWithAlert(url, 'Cumulative_Results.zip', 'Cumulative ZIP downloaded!');
     });
 
@@ -427,7 +447,7 @@
             showAlert('warning', 'Please select session and term first');
             return;
         }
-        const url = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}`;
+        const url = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}&async=1`;
         await downloadFileWithAlert(url, 'Full_Results.zip', 'Full Results ZIP downloaded!');
     });
     const classId = JSON.parse(document.getElementById('classId').textContent);

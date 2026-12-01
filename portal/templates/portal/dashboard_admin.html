@@ -1432,7 +1432,26 @@
     async function downloadFileWithAlert(url, fallbackFilename, loadingMsg, successMsg) {
         if (loadingMsg) showAlert('info', loadingMsg);
         try {
-            const response = await fetch(url);
+            let response = await fetch(url);
+            if (response.status === 202) {
+                const job = await response.json();
+                while (true) {
+                    await new Promise(r => setTimeout(r, 1200));
+                    const statusRes = await fetch(job.status_url);
+                    const statusData = await statusRes.json();
+                    if (statusData.status === 'ready') {
+                        response = await fetch(statusData.download_url);
+                        break;
+                    }
+                    if (statusData.status === 'error') {
+                        showAlert('danger', statusData.error || 'Error generating PDFs');
+                        return;
+                    }
+                    if (statusData.total > 0) {
+                        showAlert('info', `Generating PDFs (${statusData.progress}/${statusData.total})...`);
+                    }
+                }
+            }
             const contentType = response.headers.get('content-type') || '';
             if (!response.ok || contentType.includes('application/json') || contentType.includes('text/html')) {
                 let errMsg = `Server returned status ${response.status}`;
@@ -1488,8 +1507,8 @@
             return;
         }
 
-        const downloadUrl = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}`;
-        await downloadFileWithAlert(downloadUrl, 'Full_Results.zip', 'Generating comprehensive result PDFs... This may take a moment.', 'Full Results ZIP downloaded successfully!');
+        const downloadUrl = `/portal/admin/${classId}/comprehensive-pdf/?session_id=${sessionId}&term=${term}&async=1`;
+        await downloadFileWithAlert(downloadUrl, 'Full_Results.zip', 'Starting background PDF generation...', 'Full Results ZIP downloaded successfully!');
     });
 
     // ==================== CUMULATIVE ZIP DOWNLOAD ====================
@@ -1502,8 +1521,8 @@
             return;
         }
 
-        const downloadUrl = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}`;
-        await downloadFileWithAlert(downloadUrl, 'Cumulative_Results.zip', 'Generating class cumulative ZIP... This may take a moment.', 'Cumulative Results ZIP downloaded successfully!');
+        const downloadUrl = `/portal/class/${classId}/download-cumulative-zip/?session_id=${sessionId}&async=1`;
+        await downloadFileWithAlert(downloadUrl, 'Cumulative_Results.zip', 'Starting background cumulative PDF generation...', 'Cumulative Results ZIP downloaded successfully!');
     });
 
     // Load students for principal comments when selections change

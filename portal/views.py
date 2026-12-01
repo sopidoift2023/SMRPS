@@ -66,26 +66,88 @@ def download_class_cumulative_zip(request, class_id):
         return JsonResponse({'error': 'Academic session not found'}, status=404)
 
     try:
-        from .result_pdf_generator import generate_cumulative_result_pdf
-        from academics.services import get_cumulative_result_data
-        students = school_class.students.filter(is_active=True).order_by('last_name', 'first_name')
+        from django.urls import reverse
+        from .pdf_jobs import (
+            JOB_DIR,
+            get_pdf_job,
+            start_pdf_job,
+            write_cumulative_zip_to_path,
+        )
+        import os
+        import tempfile
+
         safe_session = session.name.replace('/', '-')
-        zip_buffer = io.BytesIO()
-        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-            for student in students:
-                results_data, cumulative_stats = get_cumulative_result_data(student, session)
-                pdf_buffer = generate_cumulative_result_pdf(school_class.school, student, session, results_data, cumulative_stats)
-                student_name = f"{student.last_name}_{student.first_name}".replace(' ', '_')
-                filename = f"{student_name}_{safe_session}_Cumulative.pdf"
-                zip_file.writestr(filename, pdf_buffer.getvalue())
-        zip_buffer.seek(0)
         zip_filename = f"{school_class.name}_{safe_session}_CumulativeResults.zip"
-        response = FileResponse(zip_buffer, as_attachment=True, filename=zip_filename, content_type='application/zip')
-        return response
+
+        if request.GET.get('async') == '1':
+            job_id = start_pdf_job(
+                user.id,
+                zip_filename,
+                lambda dest_path, cb: write_cumulative_zip_to_path(school_class, session, dest_path, cb),
+            )
+            return JsonResponse({
+                'job_id': job_id,
+                'status_url': reverse('portal:pdf_job_status', args=[job_id]),
+                'download_url': reverse('portal:pdf_job_download', args=[job_id]),
+            }, status=202)
+
+        fd, tmp_path = tempfile.mkstemp(prefix='cum_sync_', suffix='.zip', dir=JOB_DIR)
+        os.close(fd)
+        write_cumulative_zip_to_path(school_class, session, tmp_path)
+        return FileResponse(
+            open(tmp_path, 'rb'),
+            as_attachment=True,
+            filename=zip_filename,
+            content_type='application/zip',
+        )
     except Exception as e:
         import traceback
         traceback.print_exc()
         return JsonResponse({'error': f'Error generating cumulative ZIP: {str(e)}'}, status=400)
+
+
+@login_required
+@require_GET
+def pdf_job_status(request, job_id):
+    """Return status/progress for a background PDF/ZIP job."""
+    from django.urls import reverse
+    from .pdf_jobs import get_pdf_job
+
+    job = get_pdf_job(job_id, request.user.id)
+    if not job:
+        return JsonResponse({'error': 'Job not found'}, status=404)
+
+    payload = {
+        'job_id': job['id'],
+        'status': job['status'],
+        'progress': job['progress'],
+        'total': job['total'],
+        'error': job['error'],
+    }
+    if job['status'] == 'ready':
+        payload['download_url'] = reverse('portal:pdf_job_download', args=[job_id])
+    return JsonResponse(payload)
+
+
+@login_required
+@require_GET
+def pdf_job_download(request, job_id):
+    """Stream the completed /tmp ZIP file for a background PDF/ZIP job."""
+    import os
+    from .pdf_jobs import get_pdf_job
+
+    job = get_pdf_job(job_id, request.user.id)
+    if not job:
+        return JsonResponse({'error': 'Job not found'}, status=404)
+    if job['status'] != 'ready' or not job['file_path'] or not os.path.exists(job['file_path']):
+        return JsonResponse({'error': 'File is not ready yet'}, status=409)
+
+    return FileResponse(
+        open(job['file_path'], 'rb'),
+        as_attachment=True,
+        filename=job['filename'],
+        content_type='application/zip',
+    )
 @login_required
 @adaptive_rate_limit(base_max_requests=10, window_seconds=3600)
 def download_cumulative_result(request):
@@ -1578,78 +1640,12 @@ def download_class_results_pdf(request, class_id):
         return JsonResponse({'error': 'Academic session not found'}, status=404)
     
     try:
-        # Get all students in the class
-        students = school_class.students.filter(is_active=True).order_by('last_name', 'first_name')
-        
-        # Get all subjects for this class
-        all_subjects = Subject.objects.filter(
-            class_subjects__school_class=school_class
-        ).distinct().order_by('name')
-        
-        student_results = []
-        
-        for student in students:
-            # Get all scores for this student across all subjects
-            scores_by_subject = {}
-            total_score = 0
-            subject_count = 0
-            
-            for subject in all_subjects:
-                try:
-                    result = StudentResult.objects.get(
-                        student=student,
-                        school_class=school_class,
-                        subject=subject,
-                        academic_session=session,
-                        term=term
-                    )
-                    scores_by_subject[subject.name] = {
-                        'test1': result.test1,
-                        'test2': result.test2,
-                        'exam': result.exam,
-                        'total': result.total,
-                        'grade': result.grade
-                    }
-                    total_score += result.total
-                    subject_count += 1
-                except StudentResult.DoesNotExist:
-                    scores_by_subject[subject.name] = {
-                        'test1': 0,
-                        'test2': 0,
-                        'exam': 0,
-                        'total': 0,
-                        'grade': '-'
-                    }
-            
-            # Calculate average across all subjects
-            average = (total_score / subject_count) if subject_count > 0 else 0
-            
-            student_results.append({
-                'student_id': student.id,
-                'student': str(student),
-                'admission': student.admission_number,
-                'subjects': scores_by_subject,
-                'total': total_score,
-                'average': round(average, 2),
-                'subject_count': subject_count,
-            })
-        
-        # Sort by average to assign positions (handle ties)
-        student_results.sort(key=lambda x: x['average'], reverse=True)
-        
-        # Assign positions (handle ties correctly)
-        current_position = 1
-        last_average = None
-        
-        for index, result in enumerate(student_results):
-            if last_average is not None and result['average'] < last_average:
-                current_position = index + 1
-            
-            result['position'] = current_position
-            last_average = result['average']
-        
-        # Generate Broadsheet PDF using the new generator
+        from .pdf_jobs import build_class_student_results
         from .result_pdf_generator import generate_class_broadsheet_pdf
+
+        _, all_subjects, student_results = build_class_student_results(school_class, session, term)
+
+        # Generate Broadsheet PDF using the new generator
         pdf_buffer = generate_class_broadsheet_pdf(
             school=school_class.school,
             school_class=school_class,
@@ -1714,80 +1710,10 @@ def download_form_teacher_broadsheet_pdf(request, class_id):
         return JsonResponse({'error': 'Academic session not found'}, status=404)
     
     try:
-        # Get all students in the class
-        students = school_class.students.filter(is_active=True).order_by('last_name', 'first_name')
-        
-        # Get all subjects for this class
-        all_subjects = Subject.objects.filter(
-            class_subjects__school_class=school_class
-        ).distinct().order_by('name')
-        
-        student_results = []
-        
-        for student in students:
-            # Get all scores for this student across all subjects
-            scores_by_subject = {}
-            total_score = 0
-            subject_count = 0
-            
-            for subject in all_subjects:
-                try:
-                    result = StudentResult.objects.get(
-                        student=student,
-                        school_class=school_class,
-                        subject=subject,
-                        academic_session=session,
-                        term=term
-                    )
-                    scores_by_subject[subject.name] = {
-                        'ca1': result.ca1,
-                        'ca2': result.ca2,
-                        'ca3': result.ca3,
-                        'ca4': result.ca4,
-                        'test1': result.test1,
-                        'test2': result.test2,
-                        'exam': result.exam,
-                        'total': result.total,
-                        'grade': result.grade,
-                        'subject_position': result.subject_position,
-                        'subject_highest': result.subject_highest,
-                    }
-                    total_score += result.total
-                    subject_count += 1
-                except StudentResult.DoesNotExist:
-                    scores_by_subject[subject.name] = {
-                        'ca1': 0, 'ca2': 0, 'ca3': 0, 'ca4': 0,
-                        'test1': 0, 'test2': 0, 'exam': 0, 'total': 0,
-                        'grade': '-', 'subject_position': None, 'subject_highest': 0
-                    }
-            
-            # Calculate average across all subjects
-            average = (total_score / subject_count) if subject_count > 0 else 0
-            
-            student_results.append({
-                'student_id': student.id,
-                'student': str(student),
-                'admission': student.admission_number,
-                'subjects': scores_by_subject,
-                'total': total_score,
-                'average': round(average, 2),
-                'subject_count': subject_count,
-            })
-        
-        # Sort by average to assign positions (handle ties)
-        student_results.sort(key=lambda x: x['average'], reverse=True)
-        
-        # Assign positions (handle ties correctly)
-        current_position = 1
-        last_average = None
-        
-        for index, result in enumerate(student_results):
-            if last_average is not None and result['average'] < last_average:
-                current_position = index + 1
-            
-            result['position'] = current_position
-            last_average = result['average']
-        
+        from .pdf_jobs import build_class_student_results
+
+        _, all_subjects, student_results = build_class_student_results(school_class, session, term)
+
         # Generate class broadsheet PDF
         pdf_buffer = generate_class_broadsheet_pdf(
             school=school,
@@ -3088,176 +3014,38 @@ def download_comprehensive_result_pdf(request, class_id):
         return JsonResponse({'error': 'Academic session not found'}, status=404)
     
     try:
-        # Get all students in the class
-        students = school_class.students.filter(is_active=True).order_by('last_name', 'first_name')
-        
-        # Get all subjects for this class
-        all_subjects = Subject.objects.filter(
-            class_subjects__school_class=school_class
-        ).distinct().order_by('name')
-        
-        # Get class term info
-        class_info = ClassTermInfo.objects.filter(
-            school_class=school_class,
-            academic_session=session,
-            term=term
-        ).first()
-        
-        student_results = []
-        
-        for student in students:
-            # Get all scores for this student across all subjects
-            scores_by_subject = {}
-            total_score = 0
-            subject_count = 0
-            
-            for subject in all_subjects:
-                try:
-                    result = StudentResult.objects.get(
-                        student=student,
-                        school_class=school_class,
-                        subject=subject,
-                        academic_session=session,
-                        term=term
-                    )
-                    scores_by_subject[subject.name] = {
-                        'ca1': result.ca1,
-                        'ca2': result.ca2,
-                        'ca3': result.ca3,
-                        'ca4': result.ca4,
-                        'test1': result.test1,
-                        'test2': result.test2,
-                        'exam': result.exam,
-                        'total': result.total,
-                        'grade': result.grade,
-                        'remark': result.remark,
-                        'subject_position': result.subject_position,
-                        'subject_highest': result.subject_highest,
-                    }
-                    total_score += result.total
-                    subject_count += 1
-                except StudentResult.DoesNotExist:
-                    scores_by_subject[subject.name] = {
-                        'ca1': 0, 'ca2': 0, 'ca3': 0, 'ca4': 0,
-                        'test1': 0, 'test2': 0, 'exam': 0, 'total': 0,
-                        'grade': '-', 'remark': '-',
-                        'subject_position': None, 'subject_highest': 0
-                    }
-            
-            # Calculate average across all subjects
-            average = (total_score / subject_count) if subject_count > 0 else 0
-            
-            student_results.append({
-                'student_id': student.id,
-                'student_obj': student,
-                'student': str(student),
-                'admission': student.admission_number,
-                'subjects': scores_by_subject,
-                'total': total_score,
-                'average': round(average, 2),
-                'subject_count': subject_count,
-            })
-        
-        # Sort by average to assign positions (handle ties)
-        student_results.sort(key=lambda x: x['average'], reverse=True)
-        
-        # Assign positions (handle ties correctly)
-        current_position = 1
-        last_average = None
-        
-        for index, result in enumerate(student_results):
-            if last_average is not None and result['average'] < last_average:
-                current_position = index + 1
-            
-            result['position'] = current_position
-            last_average = result['average']
-        
-        # Create ZIP file with individual PDFs
-        zip_buffer = io.BytesIO()
-        with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-            for result in student_results:
-                student = result['student_obj']
-                
-                # Get attendance
-                attendance = StudentAttendance.objects.filter(
-                    student=student,
-                    school_class=school_class,
-                    academic_session=session,
-                    term=term
-                ).first()
-                
-                # Get affective traits
-                affective = StudentAffectiveTraits.objects.filter(
-                    student=student,
-                    school_class=school_class,
-                    academic_session=session,
-                    term=term
-                ).first()
-                
-                # Get psychomotor traits
-                psychomotor = StudentPsychomotorTraits.objects.filter(
-                    student=student,
-                    school_class=school_class,
-                    academic_session=session,
-                    term=term
-                ).first()
-                
-                # Get term report
-                term_report = StudentTermReport.objects.filter(
-                    student=student,
-                    school_class=school_class,
-                    academic_session=session,
-                    term=term
-                ).first()
+        from django.urls import reverse
+        from .pdf_jobs import (
+            JOB_DIR,
+            start_pdf_job,
+            write_comprehensive_zip_to_path,
+        )
+        import os
+        import tempfile
 
-                # Get all results for this student in this session for previous term total calculation
-                all_session_results = StudentResult.objects.filter(
-                    student=student,
-                    academic_session=session
-                ).select_related('subject')
-                
-                all_term_results = {}
-                for r in all_session_results:
-                    if r.term not in all_term_results:
-                        all_term_results[r.term] = {}
-                    all_term_results[r.term][r.subject.name] = {
-                        'total': r.total,
-                        'grade': r.grade
-                    }
-                
-                # Generate comprehensive PDF using the class school (more direct)
-                pdf_buffer = generate_student_result_pdf(
-                    school=school_class.school,
-                    school_class=school_class,
-                    academic_session=session,
-                    term=term,
-                    student_data=result,
-                    subjects=all_subjects,
-                    attendance_data=attendance,
-                    affective_traits=affective,
-                    psychomotor_traits=psychomotor,
-                    term_report=term_report,
-                    class_info=class_info,
-                    all_term_results=all_term_results
-                )
-                
-                # Create filename
-                student_name = result['student'].replace(' ', '_')
-                admission_num = result['admission'].replace(' ', '_').replace('/', '-')
-                filename = f"{student_name}_{admission_num}.pdf"
-                
-                # Add PDF to ZIP
-                zip_file.writestr(filename, pdf_buffer.getvalue())
-        
-        # Reset buffer position
-        zip_buffer.seek(0)
-        
-        # Create response
-        response = FileResponse(zip_buffer, content_type='application/zip')
         zip_filename = f"{school_class.school.name.replace(' ', '_')}_{school_class.name}_{term}Term_Results_{session.name.replace('/', '-')}.zip"
-        response['Content-Disposition'] = f'attachment; filename="{zip_filename}"'
-        
-        return response
+
+        if request.GET.get('async') == '1':
+            job_id = start_pdf_job(
+                user.id,
+                zip_filename,
+                lambda dest_path, cb: write_comprehensive_zip_to_path(school_class, session, term, dest_path, cb),
+            )
+            return JsonResponse({
+                'job_id': job_id,
+                'status_url': reverse('portal:pdf_job_status', args=[job_id]),
+                'download_url': reverse('portal:pdf_job_download', args=[job_id]),
+            }, status=202)
+
+        fd, tmp_path = tempfile.mkstemp(prefix='comp_sync_', suffix='.zip', dir=JOB_DIR)
+        os.close(fd)
+        write_comprehensive_zip_to_path(school_class, session, term, tmp_path)
+        return FileResponse(
+            open(tmp_path, 'rb'),
+            as_attachment=True,
+            filename=zip_filename,
+            content_type='application/zip',
+        )
         
     except Exception as e:
         import traceback
