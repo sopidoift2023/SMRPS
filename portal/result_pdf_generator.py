@@ -289,6 +289,21 @@ def generate_student_result_pdf(
     cumulative_total = 0
     max_obtainable = 0
     subject_count = 0
+
+    subject_cell_style = ParagraphStyle(
+        'ResultSubjectCell',
+        fontName='Helvetica',
+        fontSize=7,
+        leading=8.5,
+        alignment=TA_LEFT,
+    )
+    remark_cell_style = ParagraphStyle(
+        'ResultRemarkCell',
+        fontName='Helvetica',
+        fontSize=7,
+        leading=8.5,
+        alignment=TA_CENTER,
+    )
     
     for subject in subjects:
         subject_scores = student_data.get('subjects', {}).get(subject.name, {})
@@ -321,10 +336,11 @@ def generate_student_result_pdf(
             third_term = total
         
         row = [
-            subject.name,
+            Paragraph(safe_text(subject.name), subject_cell_style),
             str(test1), str(test2), str(exam), str(total),
             grade, position, str(subject_high) if subject_high else '-',
-            str(first_term), str(second_term), str(third_term), remark
+            str(first_term), str(second_term), str(third_term),
+            Paragraph(safe_text(remark), remark_cell_style)
         ]
         results_table_data.append(row)
         

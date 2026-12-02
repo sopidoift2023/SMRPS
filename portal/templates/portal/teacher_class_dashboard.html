@@ -667,6 +667,7 @@
 
     // Generate Results
     document.getElementById('generateResultsBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('generateResultsBtn');
         const sessionId = document.getElementById('resultSessionSelect').value;
         const term = document.getElementById('resultTermSelect').value;
 
@@ -674,6 +675,11 @@
             showAlert('warning', 'Please select session and term');
             return;
         }
+
+        const originalHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Generating...';
+        showAlert('info', 'Generating results, please wait...');
 
         const endpoint = isFormTeacher ? `/portal/teacher/${classId}/final-results/` : `/portal/teacher/${classId}/compute-results/`;
         const body = isFormTeacher ? {
@@ -710,6 +716,9 @@
             }
         } catch (error) {
             showAlert('danger', 'Error: ' + error.message);
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = originalHtml;
         }
     });
 
