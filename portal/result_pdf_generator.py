@@ -312,6 +312,11 @@ def generate_student_result_pdf(
         test2 = subject_scores.get('test2', 0)
         exam = subject_scores.get('exam', 0)
         total = subject_scores.get('total', test1 + test2 + exam)
+
+        # Skip subjects the student does not offer (no score recorded / total == 0)
+        if not subject_scores or total <= 0:
+            continue
+
         grade = subject_scores.get('grade', '-')
         position = format_position(subject_scores.get('subject_position')) if subject_scores.get('subject_position') else '-'
         subject_high = subject_scores.get('subject_highest', '-')

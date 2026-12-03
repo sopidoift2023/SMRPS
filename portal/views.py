@@ -1531,8 +1531,9 @@ def form_teacher_generate_final_results(request, class_id):
                         'total': result.total,
                         'grade': result.grade
                     }
-                    total_score += result.total
-                    subject_count += 1
+                    if result.total > 0:
+                        total_score += result.total
+                        subject_count += 1
                 except StudentResult.DoesNotExist:
                     scores_by_subject[subject.name] = {
                         'ca1': 0, 'ca2': 0, 'ca3': 0, 'ca4': 0,
