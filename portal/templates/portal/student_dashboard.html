@@ -59,6 +59,13 @@
                 <a href="{% url 'portal:download_cumulative_result' %}" class="action-pill shadow-sm">
                     <i class="fas fa-download text-primary"></i> Download Cumulative
                 </a>
+                {% if published_results %}
+                    {% with latest=published_results.0 %}
+                    <a href="{% url 'portal:download_term_result' %}?session_id={{ latest.academic_session.id }}&term={{ latest.term }}" class="action-pill shadow-sm">
+                        <i class="fas fa-file-pdf text-success"></i> Download Term Result
+                    </a>
+                    {% endwith %}
+                {% endif %}
                 
                 <form id="cbtStartForm" onsubmit="event.preventDefault(); startCBT();" class="d-inline-flex m-0 align-items-center">
                     <select id="cbt_subject" name="subject_id" class="form-select form-select-sm border-0 bg-light me-2 rounded-pill px-3 py-2" required style="width: 150px; font-weight: 600; font-size: 0.9rem;">
