@@ -459,8 +459,10 @@ def student_dashboard(request):
         return render(request, "portal/unauthorized.html")
 
     student = get_object_or_404(Student, user=user)
+    # Get all academic sessions for this school
+    sessions = AcademicSession.objects.filter(school=student.school).order_by('-name')
     # Get current/active session (latest by name)
-    current_session = AcademicSession.objects.filter(school=student.school).order_by('-name').first()
+    current_session = sessions.first()
 
     # Get all result summaries for this student (most recent first)
     summaries = TermResultSummary.objects.filter(student=student).select_related('academic_session').order_by('-academic_session__name', '-term')
@@ -485,6 +487,7 @@ def student_dashboard(request):
 
     context = {
         'student': student,
+        'sessions': sessions,
         'current_session': current_session,
         'current_term_name': current_term_name,
         'current_results': current_results,

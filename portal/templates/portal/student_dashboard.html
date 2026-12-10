@@ -55,17 +55,26 @@
         <div class="card-body">
             <h5 class="fw-bold mb-4" style="color: var(--text-dark); font-family: 'Poppins', sans-serif;">Quick Actions</h5>
             
-            <div class="d-flex flex-wrap gap-2">
+            <div class="d-flex flex-wrap gap-2 align-items-center">
+                <form action="{% url 'portal:download_term_result' %}" method="get" class="d-inline-flex flex-wrap gap-2 m-0 align-items-center">
+                    <select name="session_id" class="form-select form-select-sm border-0 bg-light rounded-pill px-3 py-2" required style="width: auto; font-weight: 600; font-size: 0.9rem;">
+                        {% for sess in sessions %}
+                            <option value="{{ sess.id }}" {% if current_session and sess.id == current_session.id %}selected{% endif %}>{{ sess.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <select name="term" class="form-select form-select-sm border-0 bg-light rounded-pill px-3 py-2" required style="width: auto; font-weight: 600; font-size: 0.9rem;">
+                        <option value="First" {% if current_term_name == "First" %}selected{% endif %}>First Term</option>
+                        <option value="Second" {% if current_term_name == "Second" %}selected{% endif %}>Second Term</option>
+                        <option value="Third" {% if current_term_name == "Third" %}selected{% endif %}>Third Term</option>
+                    </select>
+                    <button type="submit" class="action-pill shadow-sm border-0 m-0" style="background: var(--primary-color); color: white;">
+                        <i class="fas fa-file-pdf" style="color: white;"></i> Download Term Result
+                    </button>
+                </form>
+
                 <a href="{% url 'portal:download_cumulative_result' %}" class="action-pill shadow-sm">
                     <i class="fas fa-download text-primary"></i> Download Cumulative
                 </a>
-                {% if published_results %}
-                    {% with latest=published_results.0 %}
-                    <a href="{% url 'portal:download_term_result' %}?session_id={{ latest.academic_session.id }}&term={{ latest.term }}" class="action-pill shadow-sm">
-                        <i class="fas fa-file-pdf text-success"></i> Download Term Result
-                    </a>
-                    {% endwith %}
-                {% endif %}
                 
                 <form id="cbtStartForm" onsubmit="event.preventDefault(); startCBT();" class="d-inline-flex m-0 align-items-center">
                     <select id="cbt_subject" name="subject_id" class="form-select form-select-sm border-0 bg-light me-2 rounded-pill px-3 py-2" required style="width: 150px; font-weight: 600; font-size: 0.9rem;">
